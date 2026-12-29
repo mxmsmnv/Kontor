@@ -11,6 +11,7 @@ use Kontor\Tasks\Application\TaskAccessScope;
 use Kontor\Tasks\Application\TaskReminderService;
 use Kontor\Tasks\Application\TaskReminderDispatcher;
 use Kontor\Tasks\Application\TaskRelationService;
+use Kontor\Tasks\Application\TaskWaitService;
 use Kontor\Tasks\Application\TaskWorkflowService;
 use Kontor\Tasks\Health\TasksHealthCheck;
 use Kontor\Tasks\Infrastructure\Persistence\TaskReminderRepository;
@@ -222,6 +223,11 @@ class KontorTasks extends WireData implements Module
         $kontor = $this->wire()->modules->get('Kontor');
 
         return new TaskRelationService($kontor->container()->get(RelationRepository::class));
+    }
+
+    public function waits(): TaskWaitService
+    {
+        return new TaskWaitService($this->pdo(), $this->organizations());
     }
 
     public function healthCheck(): TasksHealthCheck

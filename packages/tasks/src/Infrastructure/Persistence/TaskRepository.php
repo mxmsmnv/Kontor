@@ -415,6 +415,16 @@ final class TaskRepository implements RepositoryInterface
             't.archived_at IS NULL',
             "t.status IN ('open', 'in_progress')",
         ];
+        // Not one that is waiting for something: the same rule as
+        // TaskWaitService::waiting().
+        $where[] = "NOT EXISTS (
+            SELECT 1 FROM kontor_relations r
+            LEFT JOIN kontor_tasks other ON r.target_type = 'task' AND other.uid = r.target_uid
+            WHERE r.source_type = 'task' AND r.source_uid = t.uid
+              AND r.relation_type = 'waits_for' AND r.archived_at IS NULL
+              AND (r.target_type = 'note'
+                OR (other.status IN ('open', 'in_progress') AND other.archived_at IS NULL))
+        )";
         if ($access !== null && !$access->canViewAll) {
             $where[] = $this->accessCondition($access, $params);
         }

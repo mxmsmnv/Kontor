@@ -305,6 +305,25 @@ $renderAssignment = static function (string $idPrefix) use (
           </section>
         <?php endif; ?>
 
+        <?php if (!$archived && ($task->isOpen() || $waits !== [] || $waitingOn !== [])): $taskUid = $task->uid->toString(); ?>
+          <section class="uk-card uk-card-default uk-card-small uk-card-body uk-margin-medium-top" id="kontor-task-waiting">
+            <p class="uk-text-meta uk-text-uppercase uk-margin-remove-bottom">Order of work</p><h3 class="uk-card-title uk-margin-small-top">Waiting for</h3>
+            <?php if ($waits === []): ?><p class="uk-text-muted">Nothing. This task can be done now.</p><?php else: ?>
+              <ul class="uk-list uk-list-divider"><?php foreach ($waits as $wait): ?><li><div class="uk-flex uk-flex-between uk-flex-middle uk-grid-small" uk-grid><div class="uk-width-expand"><?php if ($wait['taskUid'] !== null): ?><a href="<?= $e($adminUrl . 'task/?id=' . rawurlencode($wait['taskUid'])) ?>"><strong><?= $e($wait['label']) ?></strong></a><?php else: ?><strong><?= $e($wait['label']) ?></strong><?php endif; ?><div class="uk-text-meta"><?= $wait['holding'] ? 'Not done yet' : 'Done, so no longer holding this up' ?></div></div><?php if ($canEdit): ?><div><form method="post" action="<?= $e($adminUrl) ?>task-action/"><input type="hidden" name="<?= $e($csrfName) ?>" value="<?= $e($csrfValue) ?>"><input type="hidden" name="id" value="<?= $e($taskUid) ?>"><input type="hidden" name="wait" value="<?= $e($wait['uid']) ?>"><button class="uk-button uk-button-text" name="action" value="stop_waiting" type="submit"><?= $wait['taskUid'] !== null ? 'Stop waiting' : 'This has happened' ?></button></form></div><?php endif; ?></div></li><?php endforeach; ?></ul>
+            <?php endif; ?>
+            <?php if ($canEdit && $task->isOpen()): ?>
+              <form class="uk-form-stacked uk-margin-top" method="post" action="<?= $e($adminUrl) ?>task-action/">
+                <input type="hidden" name="<?= $e($csrfName) ?>" value="<?= $e($csrfValue) ?>"><input type="hidden" name="id" value="<?= $e($taskUid) ?>">
+                <label class="uk-form-label" for="task-wait-task">Another task</label><select class="uk-select uk-margin-small-top" id="task-wait-task" name="wait_task"><option value="">Choose a task</option><?php foreach ($otherTasks as $other): ?><option value="<?= $e($other->uid->toString()) ?>"><?= $e($other->title) ?></option><?php endforeach; ?></select>
+                <label class="uk-form-label uk-margin-small-top" for="task-wait-note">Or something else</label><input class="uk-input uk-margin-small-top" id="task-wait-note" type="text" name="wait_note" maxlength="200" placeholder="A reply from the client, a delivery">
+                <div class="uk-text-meta uk-margin-small-top">A waiting task leaves the lists of work to do and shows under Waiting. It comes back when the other task is done.</div>
+                <button class="uk-button uk-button-default uk-margin-small-top" name="action" value="wait" type="submit"><i class="fa fa-hourglass-half"></i> Wait for this</button>
+              </form>
+            <?php endif; ?>
+            <?php if ($waitingOn !== []): ?><h4 class="uk-margin-top">Tasks waiting for this one</h4><ul class="uk-list uk-list-divider uk-margin-remove-bottom"><?php foreach ($waitingOn as $other): ?><li><a href="<?= $e($adminUrl . 'task/?id=' . rawurlencode($other['uid'])) ?>"><?= $e($other['title']) ?></a></li><?php endforeach; ?></ul><?php endif; ?>
+          </section>
+        <?php endif; ?>
+
         <?php if ($relatedRecords !== []): ?>
           <section class="uk-card uk-card-default uk-card-small uk-card-body uk-margin-medium-top">
             <p class="uk-text-meta uk-text-uppercase uk-margin-remove-bottom">Connected work</p><h3 class="uk-card-title uk-margin-small-top">Related records</h3>
