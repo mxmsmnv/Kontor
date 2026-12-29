@@ -6,6 +6,8 @@ All notable changes to Kontor are documented here.
 
 ### Added
 
+- Let a task wait for another task or for a short written reason, and list waiting tasks under a Waiting filter instead of the work to do.
+
 - Add a Task access screen to assign staff access levels and manage department membership.
 
 - Scope tasks to an assignee, a department, or the organization, with separate manager visibility.

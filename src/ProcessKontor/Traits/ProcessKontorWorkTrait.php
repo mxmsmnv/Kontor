@@ -145,7 +145,7 @@ trait ProcessKontorWorkTrait
         );
         $scope = $this->wire()->sanitizer->option(
             (string) $this->wire()->input->get('scope'),
-            ['active', 'all', 'closed', 'mine', 'overdue', 'today', 'upcoming']
+            ['active', 'all', 'closed', 'mine', 'overdue', 'today', 'upcoming', 'waiting']
         ) ?? ($archived ? 'all' : 'active');
         if (in_array($status, ['done', 'cancelled'], true) && !in_array($scope, ['all', 'closed'], true)) {
             $scope = 'all';
@@ -172,16 +172,21 @@ trait ProcessKontorWorkTrait
         $tomorrow = $today->modify('+1 day');
         $upcoming = $today->modify('+7 days');
         $currentUserId = (int) $this->wire()->user->id;
+        // A task that is waiting for something can't be worked on, so it
+        // shows under Waiting and nowhere else but All.
+        $waiting = $archived ? [] : $this->taskModule()->waits()->waiting($this->organizationUid());
+        $free = static fn (Task $task): bool => !isset($waiting[$task->uid->toString()]);
         $tasks = array_values(array_filter(
             $tasks,
             static fn (Task $task): bool => match ($scope) {
-                'active' => $task->isOpen(),
-                'mine' => $task->isOpen() && $task->assignedTo === $currentUserId,
-                'overdue' => $task->isOverdue(),
-                'today' => $task->isOpen() && $task->dueAt !== null
+                'active' => $task->isOpen() && $free($task),
+                'mine' => $task->isOpen() && $free($task) && $task->assignedTo === $currentUserId,
+                'overdue' => $task->isOverdue() && $free($task),
+                'today' => $task->isOpen() && $free($task) && $task->dueAt !== null
                     && $task->dueAt >= $today && $task->dueAt < $tomorrow,
-                'upcoming' => $task->isOpen() && $task->dueAt !== null
+                'upcoming' => $task->isOpen() && $free($task) && $task->dueAt !== null
                     && $task->dueAt >= $tomorrow && $task->dueAt < $upcoming,
+                'waiting' => $task->isOpen() && !$free($task),
                 default => true,
             }
         ));
@@ -218,6 +223,7 @@ trait ProcessKontorWorkTrait
             'labelOptions' => self::TASK_LABELS,
             'selectedLabel' => $selectedLabel,
             'allTasks' => $allTasks,
+            'waiting' => $waiting,
             'query' => $query,
             'selectedStatus' => $status,
             'selectedPriority' => $priority,
@@ -843,6 +849,12 @@ trait ProcessKontorWorkTrait
             'canComplete' => $this->can('kontor-tasks-task-complete'),
             'canCancel' => $this->can('kontor-tasks-task-cancel'),
             'canEdit' => $this->can('kontor-tasks-task-edit'),
+            'waits' => $task !== null ? $this->taskModule()->waits()->waitsOf($this->organizationUid(), $task->uid->toString()) : [],
+            'waitingOn' => $task !== null ? $this->taskModule()->waits()->waitingOn($this->organizationUid(), $task->uid->toString()) : [],
+            'otherTasks' => $task !== null && $task->isOpen() ? array_values(array_filter(
+                $repository->findMatching($this->organizationUid(), limit: 500, openOnly: true, access: $this->taskModule()->accessFor($this->wire()->user)),
+                static fn (Task $other): bool => $other->uid->toString() !== $task->uid->toString(),
+            )) : [],
         ]);
     }
 
@@ -850,7 +862,7 @@ trait ProcessKontorWorkTrait
     {
         $this->requirePost();
         $this->requireTasks();
-        $actions = ['start', 'complete', 'cancel', 'reopen', 'archive', 'restore'];
+        $actions = ['start', 'complete', 'cancel', 'reopen', 'archive', 'restore', 'wait', 'stop_waiting'];
         $action = $this->wire()->sanitizer->option(
             (string) $this->wire()->input->post('action'),
             $actions,
@@ -869,6 +881,33 @@ trait ProcessKontorWorkTrait
                 throw new Wire404Exception($this->_('Task not found.'));
             }
         };
+
+        // Waiting for another task, or for something written.
+        if ($action === 'wait' || $action === 'stop_waiting') {
+            $input = $this->wire()->input;
+            $sanitizer = $this->wire()->sanitizer;
+            try {
+                if ($action === 'stop_waiting') {
+                    $module->waits()->stop($this->organizationUid(), $id, $sanitizer->text((string) $input->post('wait')));
+                    $this->message($this->_('No longer waiting for that.'));
+                } else {
+                    $other = $sanitizer->text((string) $input->post('wait_task'));
+                    $note = $sanitizer->text((string) $input->post('wait_note'));
+                    if ($other !== '') {
+                        $this->requireVisibleTask($other);
+                        $module->waits()->waitForTask($this->organizationUid(), $id, $other, (int) $this->wire()->user->id);
+                    }
+                    if ($note !== '' || $other === '') {
+                        $module->waits()->waitForNote($this->organizationUid(), $id, $note, (int) $this->wire()->user->id);
+                    }
+                    $this->message($this->_('This task is now waiting. It shows under Waiting until that is done.'));
+                }
+                $this->audit('tasks', 'task', $id, $action);
+            } catch (\InvalidArgumentException $exception) {
+                $this->error($exception->getMessage());
+            }
+            $this->wire()->session->redirect('../task/?id=' . rawurlencode($id));
+        }
 
         if ($action === 'start') {
             $module->workflow()->start($id, authorize: $authorize);

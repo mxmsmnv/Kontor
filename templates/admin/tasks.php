@@ -18,16 +18,19 @@ $today = new DateTimeImmutable('today');
 $tomorrow = $today->modify('+1 day');
 $nextWeek = $today->modify('+7 days');
 $allCount = count($allTasks);
-$activeCount = count(array_filter($allTasks, static fn ($task): bool => $task->isOpen()));
-$overdueCount = count(array_filter($allTasks, static fn ($task): bool => $task->isOverdue()));
+/** @var array<string, string> $waiting task uid => what it waits for */
+$free = static fn ($task): bool => !isset($waiting[$task->uid->toString()]);
+$waitingCount = count(array_filter($allTasks, static fn ($task): bool => $task->isOpen() && !$free($task)));
+$activeCount = count(array_filter($allTasks, static fn ($task): bool => $task->isOpen() && $free($task)));
+$overdueCount = count(array_filter($allTasks, static fn ($task): bool => $task->isOverdue() && $free($task)));
 $todayCount = count(array_filter(
     $allTasks,
-    static fn ($task): bool => $task->isOpen() && $task->dueAt !== null
+    static fn ($task): bool => $task->isOpen() && $free($task) && $task->dueAt !== null
         && $task->dueAt >= $today && $task->dueAt < $tomorrow
 ));
 $mineCount = count(array_filter(
     $allTasks,
-    static fn ($task): bool => $task->isOpen() && $task->assignedTo === $currentUserId
+    static fn ($task): bool => $task->isOpen() && $free($task) && $task->assignedTo === $currentUserId
 ));
 $humanize = static fn (?string $value): string => $value === null || $value === ''
     ? 'Not set'
@@ -124,7 +127,7 @@ $scopeUrl = static function (string $scope) use ($adminUrl, $archived): string {
     <div class="uk-flex uk-flex-between uk-flex-middle uk-flex-wrap uk-grid-small" uk-grid>
       <div>
         <p class="uk-text-meta uk-text-uppercase uk-margin-remove-bottom"><?= $archived ? 'History' : 'Work queue' ?></p>
-        <h3 class="uk-card-title uk-margin-small-top uk-margin-remove-bottom"><?= $e(match ($selectedScope) { 'active' => 'Active tasks', 'closed' => 'Closed tasks', 'mine' => 'Assigned to me', 'overdue' => 'Overdue tasks', 'today' => 'Due today', 'upcoming' => 'Coming up', default => $archived ? 'Archived tasks' : 'All tasks' }) ?></h3>
+        <h3 class="uk-card-title uk-margin-small-top uk-margin-remove-bottom"><?= $e(match ($selectedScope) { 'active' => 'Active tasks', 'closed' => 'Closed tasks', 'mine' => 'Assigned to me', 'overdue' => 'Overdue tasks', 'today' => 'Due today', 'upcoming' => 'Coming up', 'waiting' => 'Waiting', default => $archived ? 'Archived tasks' : 'All tasks' }) ?></h3>
         <p class="uk-text-muted uk-margin-small-top uk-margin-remove-bottom"><?= $e((string) count($tasks)) ?> task<?= count($tasks) === 1 ? '' : 's' ?> shown</p>
       </div>
       <?php if (!$archived): ?>
@@ -132,6 +135,7 @@ $scopeUrl = static function (string $scope) use ($adminUrl, $archived): string {
           <div><a class="uk-button uk-link-reset <?= $selectedScope === 'all' ? 'uk-button-primary' : 'uk-button-default' ?>" href="<?= $e($scopeUrl('all')) ?>"><i class="fa fa-list-ul"></i> All <?= $e((string) $allCount) ?></a></div>
           <div><a class="uk-button uk-link-reset <?= $selectedScope === 'closed' ? 'uk-button-primary' : 'uk-button-default' ?>" href="<?= $e($scopeUrl('closed')) ?>"<?= $selectedScope === 'closed' ? ' aria-current="page"' : '' ?>><i class="fa fa-check-circle-o" aria-hidden="true"></i> Closed</a></div>
           <div><a class="uk-button uk-link-reset <?= $selectedScope === 'upcoming' ? 'uk-button-primary' : 'uk-button-default' ?>" href="<?= $e($scopeUrl('upcoming')) ?>"><i class="fa fa-calendar"></i> Coming up</a></div>
+          <div><a class="uk-button uk-link-reset <?= $selectedScope === 'waiting' ? 'uk-button-primary' : 'uk-button-default' ?>" href="<?= $e($scopeUrl('waiting')) ?>"<?= $selectedScope === 'waiting' ? ' aria-current="page"' : '' ?>><i class="fa fa-hourglass-half" aria-hidden="true"></i> Waiting <?= $e((string) $waitingCount) ?></a></div>
         </div>
       <?php endif; ?>
     </div>
@@ -158,7 +162,7 @@ $scopeUrl = static function (string $scope) use ($adminUrl, $archived): string {
         <table class="uk-table uk-table-divider uk-table-hover uk-table-middle uk-table-small">
           <thead><tr><th>Task</th><th>Owner</th><th>Due</th><th>Priority</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($tasks as $task): $due = $duePresentation($task); $taskUrl = $adminUrl . 'task/?id=' . rawurlencode($task->uid->toString()) . ($archived ? '&archived=1' : ''); ?><tr>
-            <td><a href="<?= $e($taskUrl) ?>"><strong><?= $e($task->title) ?></strong><?php if ($taskLabels[$task->uid->toString()] !== ''): ?> <span class="uk-label"><?= $e($taskLabels[$task->uid->toString()]) ?></span><?php endif; ?></a><div class="uk-text-meta uk-margin-small-top"><?= $e($description($task->description)) ?><?= $task->recurrenceRule !== null ? ' · Repeats ' . $e($humanize($task->recurrenceRule)) : '' ?></div></td>
+            <td><a href="<?= $e($taskUrl) ?>"><strong><?= $e($task->title) ?></strong><?php if ($taskLabels[$task->uid->toString()] !== ''): ?> <span class="uk-label"><?= $e($taskLabels[$task->uid->toString()]) ?></span><?php endif; ?></a><div class="uk-text-meta uk-margin-small-top"><?= $e($description($task->description)) ?><?= $task->recurrenceRule !== null ? ' · Repeats ' . $e($humanize($task->recurrenceRule)) : '' ?></div><?php if (isset($waiting[$task->uid->toString()])): ?><div class="uk-text-meta uk-margin-small-top"><i class="fa fa-hourglass-half" aria-hidden="true"></i> Waiting for: <?= $e($waiting[$task->uid->toString()]) ?></div><?php endif; ?></td>
             <td><?= $e($task->assignedTo !== null ? ($assigneeLabels[$task->assignedTo] ?? 'Former user') : 'Unassigned') ?></td>
             <td class="<?= $e($due['class']) ?>"><strong><?= $e($due['label']) ?></strong><div class="uk-text-meta"><?= $e($due['meta']) ?></div></td>
             <td><span class="uk-text-nowrap <?= $e($priorityClass($task->priority)) ?>"><i class="fa fa-<?= $e($priorityIcon($task->priority)) ?>"></i> <?= $e($humanize($task->priority)) ?></span></td>
@@ -169,7 +173,7 @@ $scopeUrl = static function (string $scope) use ($adminUrl, $archived): string {
       <div class="uk-hidden@m">
         <?php foreach ($tasks as $task): $due = $duePresentation($task); $taskUrl = $adminUrl . 'task/?id=' . rawurlencode($task->uid->toString()) . ($archived ? '&archived=1' : ''); ?>
           <a class="uk-card uk-card-default uk-card-small uk-card-body uk-display-block uk-link-reset uk-margin-small-bottom" href="<?= $e($taskUrl) ?>">
-            <div class="uk-flex uk-flex-between uk-flex-top uk-grid-small" uk-grid><div class="uk-width-expand"><strong><?= $e($task->title) ?></strong><?php if ($taskLabels[$task->uid->toString()] !== ''): ?> <span class="uk-label"><?= $e($taskLabels[$task->uid->toString()]) ?></span><?php endif; ?><div class="uk-text-meta uk-margin-small-top"><?= $e($description($task->description)) ?></div></div><div><span class="uk-label<?= $statusClass($task->status) ?>"><?= $e($humanize($task->status)) ?></span></div></div>
+            <div class="uk-flex uk-flex-between uk-flex-top uk-grid-small" uk-grid><div class="uk-width-expand"><strong><?= $e($task->title) ?></strong><?php if ($taskLabels[$task->uid->toString()] !== ''): ?> <span class="uk-label"><?= $e($taskLabels[$task->uid->toString()]) ?></span><?php endif; ?><div class="uk-text-meta uk-margin-small-top"><?= $e($description($task->description)) ?></div><?php if (isset($waiting[$task->uid->toString()])): ?><div class="uk-text-meta uk-margin-small-top"><i class="fa fa-hourglass-half" aria-hidden="true"></i> Waiting for: <?= $e($waiting[$task->uid->toString()]) ?></div><?php endif; ?></div><div><span class="uk-label<?= $statusClass($task->status) ?>"><?= $e($humanize($task->status)) ?></span></div></div>
             <div class="uk-grid-small uk-child-width-1-2 uk-margin-small-top" uk-grid><div><div class="uk-text-meta">Due</div><strong class="<?= $e($due['class']) ?>"><?= $e($due['label']) ?></strong></div><div><div class="uk-text-meta">Owner</div><strong><?= $e($task->assignedTo !== null ? ($assigneeLabels[$task->assignedTo] ?? 'Former user') : 'Unassigned') ?></strong></div></div>
             <div class="uk-text-small uk-margin-small-top <?= $e($priorityClass($task->priority)) ?>"><i class="fa fa-<?= $e($priorityIcon($task->priority)) ?>"></i> <?= $e($humanize($task->priority)) ?><?= $task->recurrenceRule !== null ? ' · Repeats ' . $e($humanize($task->recurrenceRule)) : '' ?></div>
           </a>
